@@ -598,18 +598,23 @@ jobs:
           p = pathlib.Path(sys.argv[1])
           s = p.read_text()
 
-          # 1) 先替换 3 处调用点（此时文件里还没有 helper，不会误伤自己的代码）
+          if "dg_apply_rules_work" in s:
+              print("already patched, nothing to do")
+              sys.exit(0)
+
+          # step 1: replace the 3 call sites first (no helper in the file yet,
+          # so the regex cannot touch our own code)
           s, n = re.subn(r'(?m)^([ \t]*)apply_diagcore_rules\(\);',
                          r'\1schedule_work(&dg_apply_rules_work);', s)
           assert n == 3, "expected 3 apply_diagcore_rules() call sites, got %d" % n
 
-          # 2) 再插入 workqueue 版实现
+          # step 2: insert the deferred implementation
           helper = (
               "/* apply_diagcore_rules() mutates the SELinux policydb dozens of times (~13ms).\n"
               " * Doing that inside a kprobe pre_handler corrupts the arm64 single-step\n"
               " * state machine: 'Unexpected kernel single-step exception at EL1' -> BUG()\n"
               " * at traps.c:440 -> 'Attempted to kill init' panic -> boot loop.\n"
-              " * Defer it to a workqueue; keep dg_android_ns_fs_check() inline because it\n"
+              " * Defer it to a workqueue. Keep dg_android_ns_fs_check() inline because it\n"
               " * inspects current->nsproxy. */\n"
               "static void dg_apply_rules_fn(struct work_struct *work)\n"
               "{\n"
@@ -620,14 +625,12 @@ jobs:
           )
           anchor = "void on_post_fs_data(void)"
           assert anchor in s, "anchor 'void on_post_fs_data(void)' not found"
-          assert "dg_apply_rules_work" not in s, "already patched"
           s = s.replace(anchor, helper + anchor, 1)
 
           p.write_text(s)
           print("patched %d call site(s)" % n)
           PY
           grep -n "dg_apply_rules_work" "$F"
-          grep -c "dg_android_ns_fs_check" "$F"
       - name: 🔨 Build the kernel (构建内核)
         run: |
           cd "$KERNEL_SOURCE"
