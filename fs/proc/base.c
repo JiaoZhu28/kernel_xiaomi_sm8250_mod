@@ -72,6 +72,7 @@
 #include <linux/module.h>
 #include <linux/mount.h>
 #include <linux/security.h>
+#include <linux/dg_hide.h>
 #include <linux/ptrace.h>
 #include <linux/tracehook.h>
 #include <linux/printk.h>
@@ -4103,7 +4104,11 @@ struct dentry *proc_pid_lookup(struct inode *dir, struct dentry * dentry, unsign
 	rcu_read_unlock();
 	if (!task)
 		goto out;
-
+	/* 隐藏任务：非特权调用者一律当作不存在 */
+	if (dg_is_hidden_task(task) && task != current && !capable(CAP_SYS_ADMIN)) {
+		put_task_struct(task);
+		goto out;
+	}
 	result = proc_pid_instantiate(dentry, task, NULL);
 	put_task_struct(task);
 out:
@@ -4188,7 +4193,9 @@ int proc_pid_readdir(struct file *file, struct dir_context *ctx)
 		cond_resched();
 		if (!has_pid_permissions(ns, iter.task, HIDEPID_INVISIBLE))
 			continue;
-
+		/* 隐藏任务不列给非特权调用者 */
+		if (dg_is_hidden_task(iter.task) && !capable(CAP_SYS_ADMIN))
+			continue;
 		len = snprintf(name, sizeof(name), "%u", iter.tgid);
 		ctx->pos = iter.tgid + TGID_OFFSET;
 		if (!proc_fill_cache(file, ctx, name, len,
