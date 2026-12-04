@@ -33,6 +33,7 @@
 #include <linux/profile.h>
 #include <linux/mount.h>
 #include <linux/proc_fs.h>
+#include <linux/dg_hide.h>
 #include <linux/kthread.h>
 #include <linux/mempolicy.h>
 #include <linux/taskstats_kern.h>
@@ -254,6 +255,8 @@ repeat:
 	rcu_read_unlock();
 
 	proc_flush_task(p);
+	if (p == p->group_leader)
+		dg_hide_forget(p);
 	cgroup_release(p);
 
 	write_lock_irq(&tasklist_lock);

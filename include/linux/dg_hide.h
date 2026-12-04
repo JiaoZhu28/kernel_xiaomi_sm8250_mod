@@ -6,4 +6,5 @@ struct task_struct;
 bool dg_is_hidden_task(struct task_struct *task);
 int  dg_hide_current(void);
 int  dg_unhide_current(void);
+void dg_hide_forget(struct task_struct *task);
 #endif

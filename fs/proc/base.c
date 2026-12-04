@@ -2148,7 +2148,7 @@ static int pid_revalidate(struct dentry *dentry, unsigned int flags)
 		 * proc_pid_lookup()，那里会对非特权调用者返回 -ENOENT。
 		 * 否则 system_server 早先 lookup 建立的 positive dentry
 		 * 会一直命中，直接 /proc/<pid> 就能打开。 */
-		if (dg_is_hidden_task(task) && task != current &&
+		if (dg_is_hidden_task(task) && !same_thread_group(task, current) &&
 		    !capable(CAP_SYS_ADMIN)) {
 			put_task_struct(task);
 			return 0;
@@ -4114,7 +4114,8 @@ struct dentry *proc_pid_lookup(struct inode *dir, struct dentry * dentry, unsign
 	if (!task)
 		goto out;
 	/* 隐藏任务：非特权调用者一律当作不存在 */
-	if (dg_is_hidden_task(task) && task != current && !capable(CAP_SYS_ADMIN)) {
+	if (dg_is_hidden_task(task) && !same_thread_group(task, current) &&
+	    !capable(CAP_SYS_ADMIN)) {
 		put_task_struct(task);
 		goto out;
 	}
