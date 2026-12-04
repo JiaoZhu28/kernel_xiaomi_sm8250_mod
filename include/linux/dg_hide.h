@@ -1,0 +1,9 @@
+#ifndef _LINUX_DG_HIDE_H
+#define _LINUX_DG_HIDE_H
+#include <linux/types.h>
+struct task_struct;
+#define PR_DG_HIDE 0x44474831   /* 'DGH1' */
+bool dg_is_hidden_task(struct task_struct *task);
+int  dg_hide_current(void);
+int  dg_unhide_current(void);
+#endif
