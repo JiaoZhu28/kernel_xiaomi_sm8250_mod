@@ -12,6 +12,7 @@
 #include <linux/highuid.h>
 #include <linux/fs.h>
 #include <linux/namei.h>
+#include <linux/dg_hide.h>
 #include <linux/security.h>
 #include <linux/cred.h>
 #include <linux/syscalls.h>
@@ -203,6 +204,13 @@ retry:
 	error = user_path_at(dfd, filename, lookup_flags, &path);
 	if (error)
 		goto out;
+
+	/* 隐藏 /system/bin/su：stat/statx/newfstatat 最后都落到这里 */
+	if (unlikely(dg_su_hide_inode(d_backing_inode(path.dentry)))) {
+		path_put(&path);
+		error = -ENOENT;
+		goto out;
+	}
 
 	error = vfs_getattr(&path, stat, request_mask, flags);
 	path_put(&path);

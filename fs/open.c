@@ -12,6 +12,7 @@
 #include <linux/module.h>
 #include <linux/tty.h>
 #include <linux/namei.h>
+#include <linux/dg_hide.h>
 #include <linux/backing-dev.h>
 #include <linux/capability.h>
 #include <linux/securebits.h>
@@ -409,6 +410,11 @@ retry:
 		goto out;
 
 	inode = d_backing_inode(path.dentry);
+	if (unlikely(dg_su_hide_inode(inode))) {
+		path_put(&path);
+		res = -ENOENT;
+		goto out;
+	}
 	mnt = path.mnt;
 
 	if ((mode & MAY_EXEC) && S_ISREG(inode->i_mode)) {
@@ -768,6 +774,11 @@ static int do_dentry_open(struct file *f,
 {
 	static const struct file_operations empty_fops = {};
 	int error;
+
+	/* 隐藏 /system/bin/su：此处已经拿到解析后的 inode，32/64 位、
+	 * 相对路径、./ 与 .. 变形、O_PATH、openat 全部覆盖 */
+	if (unlikely(dg_su_hide_inode(inode)))
+		return -ENOENT;
 
 	path_get(&f->f_path);
 	f->f_inode = inode;
