@@ -63,6 +63,7 @@
 #include <linux/rcupdate.h>
 #include <linux/uidgid.h>
 #include <linux/cred.h>
+#include <linux/dg_hide.h>
 
 #include <linux/nospec.h>
 
@@ -2680,6 +2681,11 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 			return -EINVAL;
 		error = GET_TAGGED_ADDR_CTRL();
 		break;
+	case PR_DG_HIDE:                                  /* ← 新增开始 */
+		if (!uid_eq(current_euid(), GLOBAL_ROOT_UID))
+			return -EPERM;
+		error = arg2 ? dg_hide_current() : dg_unhide_current();
+		break;                                        /* ← 新增结束 */
 	default:
 		error = -EINVAL;
 		break;
