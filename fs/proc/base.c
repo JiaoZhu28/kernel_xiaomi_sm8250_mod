@@ -2144,6 +2144,15 @@ static int pid_revalidate(struct dentry *dentry, unsigned int flags)
 	task = get_proc_task(inode);
 
 	if (task) {
+		/* 隐藏任务：让 dcache 条目失效，迫使 VFS 回落到
+		 * proc_pid_lookup()，那里会对非特权调用者返回 -ENOENT。
+		 * 否则 system_server 早先 lookup 建立的 positive dentry
+		 * 会一直命中，直接 /proc/<pid> 就能打开。 */
+		if (dg_is_hidden_task(task) && task != current &&
+		    !capable(CAP_SYS_ADMIN)) {
+			put_task_struct(task);
+			return 0;
+		}
 		pid_update_inode(task, inode);
 		put_task_struct(task);
 		return 1;
