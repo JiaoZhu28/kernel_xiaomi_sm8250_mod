@@ -141,6 +141,57 @@ static bool dg_caller_trusted(void)
 	return false;
 }
 
+/* ---- 可见 uid 白名单（桌面等需要读 APK 加载图标的进程） ---- */
+
+#define DG_ALLOW_UID_MAX 8
+static uid_t dg_allow_uids[DG_ALLOW_UID_MAX];
+static int dg_allow_cnt;
+static DEFINE_SPINLOCK(dg_allow_lock);
+
+static bool dg_uid_allowed(uid_t uid)
+{
+	int i, n = READ_ONCE(dg_allow_cnt);
+
+	if (!n)
+		return false;
+	for (i = 0; i < n; i++)
+		if (READ_ONCE(dg_allow_uids[i]) == uid)
+			return true;
+	return false;
+}
+
+long dg_hide_allow_ctl(int add, int uid)
+{
+	int i;
+
+	if (uid <= 0)
+		return -EINVAL;
+	spin_lock(&dg_allow_lock);
+	if (add) {
+		for (i = 0; i < dg_allow_cnt; i++)
+			if (dg_allow_uids[i] == (uid_t) uid)
+				break;
+		if (i == dg_allow_cnt) {
+			if (dg_allow_cnt >= DG_ALLOW_UID_MAX) {
+				spin_unlock(&dg_allow_lock);
+				return -ENOSPC;
+			}
+			dg_allow_uids[dg_allow_cnt++] = (uid_t) uid;
+		}
+	} else {
+		for (i = 0; i < dg_allow_cnt; i++) {
+			if (dg_allow_uids[i] == (uid_t) uid) {
+				dg_allow_uids[i] = dg_allow_uids[dg_allow_cnt - 1];
+				dg_allow_cnt--;
+				break;
+			}
+		}
+	}
+	spin_unlock(&dg_allow_lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dg_hide_allow_ctl);
+
 bool dg_hide_app_inode(struct inode *inode)
 {
 	uid_t uid;
@@ -150,6 +201,8 @@ bool dg_hide_app_inode(struct inode *inode)
 		return false;
 	if (dg_caller_trusted())
 		return false;
+	if (dg_uid_allowed(current_uid().val))
+		return false;	/* 桌面/系统等白名单 uid 可见 */
 
 	uid = current_uid().val;
 	n = READ_ONCE(dg_hide_app_cnt);
@@ -170,6 +223,8 @@ bool dg_hide_app_ino(unsigned long ino)
 	int i, n;
 
 	if (!ino || !READ_ONCE(dg_hide_app_cnt))
+		return false;
+	if (dg_uid_allowed(current_uid().val))
 		return false;
 
 	uid = current_uid().val;

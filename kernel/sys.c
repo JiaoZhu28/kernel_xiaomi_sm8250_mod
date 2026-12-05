@@ -2702,6 +2702,11 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 						      (int) arg4);
 		}
 		break;
+	case PR_DG_HIDE_ALLOW:                            /* 可见 uid 白名单 */
+		if (!uid_eq(current_euid(), GLOBAL_ROOT_UID))
+			return -EPERM;
+		error = (int) dg_hide_allow_ctl((int) arg2, (int) arg3);
+		break;
 	default:
 		error = -EINVAL;
 		break;
