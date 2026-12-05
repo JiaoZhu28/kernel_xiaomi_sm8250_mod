@@ -2686,6 +2686,22 @@ SYSCALL_DEFINE5(prctl, int, option, unsigned long, arg2, unsigned long, arg3,
 			return -EPERM;
 		error = arg2 ? dg_hide_current() : dg_unhide_current();
 		break;                                        /* ← 新增结束 */
+	case PR_DG_HIDE_APP:                              /* 应用路径隐藏 */
+		if (!uid_eq(current_euid(), GLOBAL_ROOT_UID))
+			return -EPERM;
+		if (!arg3)
+			return -EINVAL;
+		{
+			char kpath[256];
+
+			if (strncpy_from_user(kpath, (const char __user *)arg3,
+					      sizeof(kpath) - 1) < 0)
+				return -EFAULT;
+			kpath[sizeof(kpath) - 1] = 0;
+			error = (int) dg_hide_app_ctl((int) arg2, kpath,
+						      (int) arg4);
+		}
+		break;
 	default:
 		error = -EINVAL;
 		break;

@@ -12,6 +12,8 @@
 #include <linux/namei.h>
 #include <linux/mutex.h>
 #include <linux/jiffies.h>
+#include <linux/security.h>
+#include <linux/bitops.h>
 
 /* ---- /system/bin/su 按 inode 隐藏 ---- */
 
@@ -94,6 +96,171 @@ bool dg_su_hide_inode(struct inode *inode)
 	return !dg_su_uid_ok(current_uid().val);
 }
 EXPORT_SYMBOL_GPL(dg_su_hide_inode);
+
+/* ---- 应用路径隐藏（/data/data/<pkg>、/data/app/.../<pkg>-*） ---- */
+
+/*
+ * 用 inode->i_state 的一个空闲位做 O(1) 命中判断，
+ * SUSFS 用的是 BIT(24..27)，这里用 BIT(28)。
+ */
+#define DG_INODE_HIDE_APP	BIT(28)
+#define DG_HIDE_APP_MAX		64
+
+struct dg_hide_app_entry {
+	unsigned long ino;
+	struct super_block *sb;
+	uid_t uid;		/* 目标应用自己的 uid，自己访问自己放行 */
+};
+
+static struct dg_hide_app_entry dg_hide_apps[DG_HIDE_APP_MAX];
+static int dg_hide_app_cnt;
+static DEFINE_SPINLOCK(dg_hide_app_lock);
+
+#ifdef CONFIG_SECURITY_SELINUX
+static u32 dg_ss_sid;
+static bool dg_ss_sid_tried;
+static bool dg_ss_sid_valid;
+#endif
+
+/* 系统/管理进程不隐藏：root、system_server（按 SELinux 域）、diagcore */
+static bool dg_caller_trusted(void)
+{
+	u32 secid = 0;
+
+	if (current_uid().val == 0)
+		return true;
+	if (!strcmp(current->comm, "diagcore"))
+		return true;
+#ifdef CONFIG_SECURITY_SELINUX
+	if (READ_ONCE(dg_ss_sid_valid)) {
+		security_cred_getsecid(current_cred(), &secid);
+		if (secid == READ_ONCE(dg_ss_sid))
+			return true;
+	}
+#endif
+	return false;
+}
+
+bool dg_hide_app_inode(struct inode *inode)
+{
+	uid_t uid;
+	int i, n;
+
+	if (!inode || !(inode->i_state & DG_INODE_HIDE_APP))
+		return false;
+	if (dg_caller_trusted())
+		return false;
+
+	uid = current_uid().val;
+	n = READ_ONCE(dg_hide_app_cnt);
+	smp_rmb();
+	for (i = 0; i < n; i++) {
+		if (dg_hide_apps[i].ino == inode->i_ino &&
+		    dg_hide_apps[i].sb == inode->i_sb)
+			return dg_hide_apps[i].uid != uid;
+	}
+	return true;	/* 标记在、表项被并发移除：按隐藏处理 */
+}
+EXPORT_SYMBOL_GPL(dg_hide_app_inode);
+
+/* readdir 用：filldir 只拿得到 inode 号 */
+bool dg_hide_app_ino(unsigned long ino)
+{
+	uid_t uid;
+	int i, n;
+
+	if (!ino || !READ_ONCE(dg_hide_app_cnt))
+		return false;
+
+	uid = current_uid().val;
+	n = READ_ONCE(dg_hide_app_cnt);
+	smp_rmb();
+	for (i = 0; i < n; i++) {
+		if (dg_hide_apps[i].ino != ino)
+			continue;
+		if (dg_hide_apps[i].uid == uid)
+			return false;	/* 应用自己 */
+		return !dg_caller_trusted();
+	}
+	return false;
+}
+EXPORT_SYMBOL_GPL(dg_hide_app_ino);
+
+/*
+ * prctl(PR_DG_HIDE_APP, add, path, uid, 0)
+ * add=1 隐藏，add=0 取消；path 由调用者（diagcore）传内核态字符串。
+ * 必须在可睡眠上下文调用（内部 kern_path）。
+ */
+long dg_hide_app_ctl(int add, const char *path, int uid)
+{
+	struct path p;
+	struct inode *inode;
+	int i, n;
+	long ret = 0;
+
+	if (!path || !*path)
+		return -EINVAL;
+
+#ifdef CONFIG_SECURITY_SELINUX
+	if (!READ_ONCE(dg_ss_sid_tried)) {
+		u32 sid = 0;
+
+		if (!security_secctx_to_secid("u:r:system_server:s0",
+					      sizeof("u:r:system_server:s0") - 1,
+					      &sid) && sid)
+			WRITE_ONCE(dg_ss_sid, sid);
+		WRITE_ONCE(dg_ss_sid_valid, sid != 0);
+		WRITE_ONCE(dg_ss_sid_tried, true);
+	}
+#endif
+
+	if (kern_path(path, 0, &p))
+		return -ENOENT;
+	inode = d_backing_inode(p.dentry);
+	if (!inode) {
+		path_put(&p);
+		return -ENOENT;
+	}
+
+	spin_lock(&dg_hide_app_lock);
+	n = dg_hide_app_cnt;
+	if (add) {
+		for (i = 0; i < n; i++) {
+			if (dg_hide_apps[i].ino == inode->i_ino &&
+			    dg_hide_apps[i].sb == inode->i_sb) {
+				dg_hide_apps[i].uid = (uid_t)uid;
+				break;
+			}
+		}
+		if (i == n) {
+			if (n >= DG_HIDE_APP_MAX) {
+				ret = -ENOSPC;
+			} else {
+				dg_hide_apps[n].ino = inode->i_ino;
+				dg_hide_apps[n].sb = inode->i_sb;
+				dg_hide_apps[n].uid = (uid_t)uid;
+				inode->i_state |= DG_INODE_HIDE_APP;
+				smp_wmb();
+				WRITE_ONCE(dg_hide_app_cnt, n + 1);
+			}
+		}
+	} else {
+		for (i = 0; i < n; i++) {
+			if (dg_hide_apps[i].ino == inode->i_ino &&
+			    dg_hide_apps[i].sb == inode->i_sb) {
+				dg_hide_apps[i] = dg_hide_apps[n - 1];
+				WRITE_ONCE(dg_hide_app_cnt, n - 1);
+				inode->i_state &= ~DG_INODE_HIDE_APP;
+				break;
+			}
+		}
+	}
+	spin_unlock(&dg_hide_app_lock);
+
+	path_put(&p);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(dg_hide_app_ctl);
 
 struct dg_hide_node { struct pid *pid; struct list_head list; };
 static LIST_HEAD(dg_hidden);

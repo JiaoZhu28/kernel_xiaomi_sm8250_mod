@@ -14,6 +14,7 @@
 #include <linux/stat.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/dg_hide.h>
 #include <linux/fsnotify.h>
 #include <linux/dirent.h>
 #include <linux/security.h>
@@ -221,6 +222,8 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
 		return 0;
 	}
 #endif
+	if (unlikely(dg_hide_app_ino(ino)))
+		return 0;
 	buf->error = verify_dirent_name(name, namlen);
 	if (unlikely(buf->error))
 		return buf->error;
@@ -315,6 +318,8 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
 		return 0;
 	}
 #endif
+	if (unlikely(dg_hide_app_ino(ino)))
+		return 0;
 	buf->error = verify_dirent_name(name, namlen);
 	if (unlikely(buf->error))
 		return buf->error;
