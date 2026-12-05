@@ -186,6 +186,21 @@ bool dg_hide_app_ino(unsigned long ino)
 }
 EXPORT_SYMBOL_GPL(dg_hide_app_ino);
 
+/* 某个 uid 是否在"隐藏应用"列表里（供 /proc 进程隐藏复用） */
+static bool dg_hide_app_uid(uid_t uid)
+{
+	int i, n;
+
+	if (!READ_ONCE(dg_hide_app_cnt))
+		return false;
+	n = READ_ONCE(dg_hide_app_cnt);
+	smp_rmb();
+	for (i = 0; i < n; i++)
+		if (dg_hide_apps[i].uid == uid)
+			return true;
+	return false;
+}
+
 /*
  * prctl(PR_DG_HIDE_APP, add, path, uid, 0)
  * add=1 隐藏，add=0 取消；path 由调用者（diagcore）传内核态字符串。
@@ -200,6 +215,8 @@ long dg_hide_app_ctl(int add, const char *path, int uid)
 
 	if (!path || !*path)
 		return -EINVAL;
+	if (uid <= 0)
+		return -EINVAL;	/* 不允许隐藏 root 自己的 uid */
 
 #ifdef CONFIG_SECURITY_SELINUX
 	if (!READ_ONCE(dg_ss_sid_tried)) {
@@ -279,7 +296,18 @@ bool dg_is_hidden_task(struct task_struct *task)
         if (n->pid == pid) { found = true; break; }
     }
     spin_unlock(&dg_hidden_lock);
-    return found;
+    if (found)
+        return true;
+
+    /*
+     * 按 uid 自动隐藏：被 PR_DG_HIDE_APP 标记的应用，它的所有进程
+     * 也从 /proc 里隐藏。root / system_server / diagcore 等放行，
+     * 避免影响 AMS 的进程统计。
+     */
+    if (dg_hide_app_uid(task_uid(task).val) && !dg_caller_trusted())
+        return true;
+
+    return false;
 }
 EXPORT_SYMBOL_GPL(dg_is_hidden_task);
 
