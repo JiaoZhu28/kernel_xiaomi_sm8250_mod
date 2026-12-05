@@ -780,6 +780,11 @@ static int do_dentry_open(struct file *f,
 	if (unlikely(dg_su_hide_inode(inode)))
 		return -ENOENT;
 
+	/* 应用路径隐藏：do_last() 不走 walk_component，
+	 * 直接 open 隐藏目录时在这里兜住 */
+	if (unlikely(dg_hide_app_inode(inode)))
+		return -ENOENT;
+
 	path_get(&f->f_path);
 	f->f_inode = inode;
 	f->f_mapping = inode->i_mapping;
