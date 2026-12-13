@@ -38,7 +38,7 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
-#include <linux/libfdt.h>
+#include <linux/of.h>
 #include <linux/string.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
@@ -191,13 +191,8 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
-/*
- * dg_patch_bootargs: 在 FDT 仍以 PAGE_KERNEL 映射时，原地改掉启动参数里的
- *   verifiedbootstate=orange  -> verifiedbootstate=green
- *   vbmeta.device_state=unlocked -> vbmeta.device_state=locked
- * 等长替换、不改 FDT 结构；必须早于 early_init_dt_scan()，这样
- * /proc/cmdline、ro.boot.* 和 /proc/device-tree/chosen/bootargs 一起变干净。
- */
+extern char *saved_command_line;
+
 static char *dg_find_in(const char *base, int len, const char *needle)
 {
 	int n = strlen(needle);
@@ -212,31 +207,47 @@ static char *dg_find_in(const char *base, int len, const char *needle)
 	return NULL;
 }
 
-static void __init dg_patch_bootargs(void *dtb)
+static int dg_patch_blob(char *base, int len)
 {
-	int len = 0;
-	int off = fdt_path_offset(dtb, "/chosen");
-	const char *p;
 	char *s;
+	int hit = 0;
 
-	if (off < 0)
-		return;
-	p = fdt_getprop(dtb, off, "bootargs", &len);
-	if (!p || len <= 0)
-		return;
-
-	s = dg_find_in(p, len, "androidboot.verifiedbootstate=orange");
+	s = dg_find_in(base, len, "androidboot.verifiedbootstate=orange");
 	if (s) {
 		memcpy(s + sizeof("androidboot.verifiedbootstate=") - 1, "green ", 6);
-		pr_info("dg: verifiedbootstate -> green\n");
+		hit++;
 	}
-	s = dg_find_in(p, len, "androidboot.vbmeta.device_state=unlocked");
+	s = dg_find_in(base, len, "androidboot.vbmeta.device_state=unlocked");
 	if (s) {
 		memcpy(s + sizeof("androidboot.vbmeta.device_state=") - 1, "locked  ", 8);
-		pr_info("dg: vbmeta.device_state -> locked\n");
+		hit++;
 	}
+	return hit;
 }
 
+static int __init dg_fix_bootargs(void)
+{
+	struct device_node *chosen;
+	struct property *pp;
+	int hit = 0;
+
+	if (saved_command_line)
+		hit += dg_patch_blob(saved_command_line, strlen(saved_command_line));
+
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen)
+		chosen = of_find_node_by_path("/chosen@0");
+	if (chosen) {
+		pp = of_find_property(chosen, "bootargs", NULL);
+		if (pp && pp->value)
+			hit += dg_patch_blob((char *)pp->value, pp->length);
+	}
+
+	if (hit)
+		pr_info("dg: bootargs cleaned (%d)\n", hit);
+	return 0;
+}
+late_initcall(dg_fix_bootargs);
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size;
@@ -245,9 +256,6 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);
-
-	if (dt_virt && fdt_check_header(dt_virt) == 0)
-		dg_patch_bootargs(dt_virt);
 
 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
 		pr_crit("\n"
