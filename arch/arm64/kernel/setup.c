@@ -38,6 +38,8 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
+#include <linux/libfdt.h>
+#include <linux/string.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -189,6 +191,52 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
+/*
+ * dg_patch_bootargs: 在 FDT 仍以 PAGE_KERNEL 映射时，原地改掉启动参数里的
+ *   verifiedbootstate=orange  -> verifiedbootstate=green
+ *   vbmeta.device_state=unlocked -> vbmeta.device_state=locked
+ * 等长替换、不改 FDT 结构；必须早于 early_init_dt_scan()，这样
+ * /proc/cmdline、ro.boot.* 和 /proc/device-tree/chosen/bootargs 一起变干净。
+ */
+static char *dg_find_in(const char *base, int len, const char *needle)
+{
+	int n = strlen(needle);
+	int i;
+
+	if (n <= 0 || len < n)
+		return NULL;
+	for (i = 0; i + n <= len; i++) {
+		if (!memcmp(base + i, needle, n))
+			return (char *)(base + i);
+	}
+	return NULL;
+}
+
+static void __init dg_patch_bootargs(void *dtb)
+{
+	int len = 0;
+	int off = fdt_path_offset(dtb, "/chosen");
+	const char *p;
+	char *s;
+
+	if (off < 0)
+		return;
+	p = fdt_getprop(dtb, off, "bootargs", &len);
+	if (!p || len <= 0)
+		return;
+
+	s = dg_find_in(p, len, "androidboot.verifiedbootstate=orange");
+	if (s) {
+		memcpy(s + sizeof("androidboot.verifiedbootstate=") - 1, "green ", 6);
+		pr_info("dg: verifiedbootstate -> green\n");
+	}
+	s = dg_find_in(p, len, "androidboot.vbmeta.device_state=unlocked");
+	if (s) {
+		memcpy(s + sizeof("androidboot.vbmeta.device_state=") - 1, "locked  ", 8);
+		pr_info("dg: vbmeta.device_state -> locked\n");
+	}
+}
+
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size;
@@ -197,6 +245,9 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);
+
+	if (dt_virt && fdt_check_header(dt_virt) == 0)
+		dg_patch_bootargs(dt_virt);
 
 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
 		pr_crit("\n"
