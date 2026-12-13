@@ -40,6 +40,7 @@
 #include <linux/of_fdt.h>
 #include <linux/of.h>
 #include <linux/string.h>
+#include <linux/slab.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -239,8 +240,19 @@ static int __init dg_fix_bootargs(void)
 		chosen = of_find_node_by_path("/chosen@0");
 	if (chosen) {
 		pp = of_find_property(chosen, "bootargs", NULL);
-		if (pp && pp->value)
-			hit += dg_patch_blob((char *)pp->value, pp->length);
+		if (pp && pp->value) {
+			/*
+			 * setup_machine_fdt() 之后 FDT 已被重映射为只读，
+			 * unflatten 出来的 property value 仍指向 FDT，
+			 * 因此不能原地改，先复制到堆上再改。
+			 */
+			char *copy = kmemdup(pp->value, pp->length, GFP_KERNEL);
+
+			if (copy) {
+				hit += dg_patch_blob(copy, pp->length);
+				pp->value = copy;
+			}
+		}
 	}
 
 	if (hit)
