@@ -38,9 +38,7 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
-#include <linux/of.h>
 #include <linux/string.h>
-#include <linux/slab.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -192,8 +190,6 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
-extern char *saved_command_line;
-
 static char *dg_find_in(const char *base, int len, const char *needle)
 {
 	int n = strlen(needle);
@@ -226,40 +222,6 @@ static int dg_patch_blob(char *base, int len)
 	return hit;
 }
 
-static int __init dg_fix_bootargs(void)
-{
-	struct device_node *chosen;
-	struct property *pp;
-	int hit = 0;
-
-	if (saved_command_line)
-		hit += dg_patch_blob(saved_command_line, strlen(saved_command_line));
-
-	chosen = of_find_node_by_path("/chosen");
-	if (!chosen)
-		chosen = of_find_node_by_path("/chosen@0");
-	if (chosen) {
-		pp = of_find_property(chosen, "bootargs", NULL);
-		if (pp && pp->value) {
-			/*
-			 * setup_machine_fdt() 之后 FDT 已被重映射为只读，
-			 * unflatten 出来的 property value 仍指向 FDT，
-			 * 因此不能原地改，先复制到堆上再改。
-			 */
-			char *copy = kmemdup(pp->value, pp->length, GFP_KERNEL);
-
-			if (copy) {
-				hit += dg_patch_blob(copy, pp->length);
-				pp->value = copy;
-			}
-		}
-	}
-
-	if (hit)
-		pr_info("dg: bootargs cleaned (%d)\n", hit);
-	return 0;
-}
-late_initcall(dg_fix_bootargs);
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size;
@@ -268,6 +230,9 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);
+
+	if (dt_virt)
+		dg_patch_blob((char *)dt_virt, size);
 
 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
 		pr_crit("\n"
