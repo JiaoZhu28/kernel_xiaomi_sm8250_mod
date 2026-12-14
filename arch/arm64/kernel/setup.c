@@ -38,7 +38,6 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
-#include <linux/string.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -190,38 +189,6 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
-static char *dg_find_in(const char *base, int len, const char *needle)
-{
-	int n = strlen(needle);
-	int i;
-
-	if (n <= 0 || len < n)
-		return NULL;
-	for (i = 0; i + n <= len; i++) {
-		if (!memcmp(base + i, needle, n))
-			return (char *)(base + i);
-	}
-	return NULL;
-}
-
-static int dg_patch_blob(char *base, int len)
-{
-	char *s;
-	int hit = 0;
-
-	s = dg_find_in(base, len, "androidboot.verifiedbootstate=orange");
-	if (s) {
-		memcpy(s + sizeof("androidboot.verifiedbootstate=") - 1, "green ", 6);
-		hit++;
-	}
-	s = dg_find_in(base, len, "androidboot.vbmeta.device_state=unlocked");
-	if (s) {
-		memcpy(s + sizeof("androidboot.vbmeta.device_state=") - 1, "locked  ", 8);
-		hit++;
-	}
-	return hit;
-}
-
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size;
@@ -230,9 +197,6 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);
-
-	if (dt_virt)
-		dg_patch_blob((char *)dt_virt, size);
 
 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
 		pr_crit("\n"
