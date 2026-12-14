@@ -38,7 +38,9 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
+#include <linux/of.h>
 #include <linux/string.h>
+#include <linux/slab.h>
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -190,6 +192,10 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
+extern struct property *dg_bootargs_prop;
+extern char *dg_bootargs_buf;
+extern int dg_bootargs_len;
+
 static char *dg_find_in(const char *base, int len, const char *needle)
 {
 	int n = strlen(needle);
@@ -204,23 +210,46 @@ static char *dg_find_in(const char *base, int len, const char *needle)
 	return NULL;
 }
 
-static int dg_patch_blob(char *base, int len)
+static void dg_patch_bootargs(char *base, int len)
 {
 	char *s;
-	int hit = 0;
 
 	s = dg_find_in(base, len, "androidboot.verifiedbootstate=orange");
-	if (s) {
+	if (s)
 		memcpy(s + sizeof("androidboot.verifiedbootstate=") - 1, "green ", 6);
-		hit++;
-	}
 	s = dg_find_in(base, len, "androidboot.vbmeta.device_state=unlocked");
-	if (s) {
+	if (s)
 		memcpy(s + sizeof("androidboot.vbmeta.device_state=") - 1, "locked  ", 8);
-		hit++;
-	}
-	return hit;
 }
+
+static int __init dg_setup_bootargs_override(void)
+{
+	struct device_node *chosen;
+	struct property *pp;
+	char *buf;
+
+	chosen = of_find_node_by_path("/chosen");
+	if (!chosen)
+		chosen = of_find_node_by_path("/chosen@0");
+	if (!chosen)
+		return 0;
+
+	pp = of_find_property(chosen, "bootargs", NULL);
+	if (!pp || !pp->value || pp->length <= 0)
+		return 0;
+
+	buf = kmemdup(pp->value, pp->length, GFP_KERNEL);
+	if (!buf)
+		return 0;
+
+	dg_patch_bootargs(buf, pp->length);
+	dg_bootargs_prop = pp;
+	dg_bootargs_buf = buf;
+	dg_bootargs_len = pp->length;
+	pr_info("dg: device-tree bootargs override enabled\n");
+	return 0;
+}
+late_initcall(dg_setup_bootargs_override);
 
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
@@ -230,9 +259,6 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);
-
-	if (dt_virt)
-		dg_patch_blob((char *)dt_virt, size);
 
 	if (!dt_virt || !early_init_dt_scan(dt_virt)) {
 		pr_crit("\n"

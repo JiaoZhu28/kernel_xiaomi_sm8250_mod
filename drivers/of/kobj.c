@@ -4,6 +4,11 @@
 
 #include "of_private.h"
 
+struct property *dg_bootargs_prop;
+char *dg_bootargs_buf;
+int dg_bootargs_len;
+
+
 /* true when node is initialized */
 static int of_node_is_initialized(struct device_node *node)
 {
@@ -33,6 +38,10 @@ static ssize_t of_node_property_read(struct file *filp, struct kobject *kobj,
 				loff_t offset, size_t count)
 {
 	struct property *pp = container_of(bin_attr, struct property, attr);
+
+	if (pp == dg_bootargs_prop && dg_bootargs_buf)
+		return memory_read_from_buffer(buf, count, &offset,
+					       dg_bootargs_buf, dg_bootargs_len);
 	return memory_read_from_buffer(buf, count, &offset, pp->value, pp->length);
 }
 
