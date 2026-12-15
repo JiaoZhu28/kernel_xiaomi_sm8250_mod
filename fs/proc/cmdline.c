@@ -2,6 +2,7 @@
 #include <linux/fs.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
+#include <linux/cred.h>
 #include <linux/seq_file.h>
 
 char *dg_cmdline_buf;
@@ -18,7 +19,7 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		return 0;
 	}
 #endif
-	if (dg_cmdline_buf)
+	if (dg_cmdline_buf && !uid_eq(current_uid(), GLOBAL_ROOT_UID))
 		seq_puts(m, dg_cmdline_buf);
 	else
 		seq_puts(m, saved_command_line);
