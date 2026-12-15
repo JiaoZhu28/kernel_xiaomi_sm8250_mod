@@ -4,6 +4,8 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
+char *dg_cmdline_buf;
+
 #ifdef CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
 extern int susfs_spoof_cmdline_or_bootconfig(struct seq_file *m);
 #endif
@@ -16,7 +18,10 @@ static int cmdline_proc_show(struct seq_file *m, void *v)
 		return 0;
 	}
 #endif
-	seq_puts(m, saved_command_line);
+	if (dg_cmdline_buf)
+		seq_puts(m, dg_cmdline_buf);
+	else
+		seq_puts(m, saved_command_line);
 	seq_putc(m, '\n');
 	return 0;
 }

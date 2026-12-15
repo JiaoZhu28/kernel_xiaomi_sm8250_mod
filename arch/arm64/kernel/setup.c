@@ -192,6 +192,8 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
+extern char *saved_command_line;
+extern char *dg_cmdline_buf;
 extern struct property *dg_bootargs_prop;
 extern char *dg_bootargs_buf;
 extern int dg_bootargs_len;
@@ -246,7 +248,18 @@ static int __init dg_setup_bootargs_override(void)
 	dg_bootargs_prop = pp;
 	dg_bootargs_buf = buf;
 	dg_bootargs_len = pp->length;
-	pr_info("dg: device-tree bootargs override enabled\n");
+
+	if (saved_command_line) {
+		size_t n = strlen(saved_command_line) + 1;
+		char *cbuf = kmemdup(saved_command_line, n, GFP_KERNEL);
+
+		if (cbuf) {
+			dg_patch_bootargs(cbuf, (int)n);
+			dg_cmdline_buf = cbuf;
+		}
+	}
+
+	pr_info("dg: cmdline/device-tree bootargs override enabled\n");
 	return 0;
 }
 late_initcall(dg_setup_bootargs_override);
